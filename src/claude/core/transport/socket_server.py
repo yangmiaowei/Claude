@@ -126,7 +126,9 @@ class SocketServer:
             if not line:
                 return
 
-            await self._handle_line(line, writer)
+            # 每条命令独立 task，避免 session.send_message 等长 handler 卡住读循环
+            # （否则同连接上的后续命令，例如后续阶段的 permission.respond，无法被处理）
+            asyncio.create_task(self._handle_line(line, writer))
 
     # 解析单行 JSON-RPC 请求并调用对应 handler，将结果或错误写回客户端
     async def _handle_line(self, line: bytes, writer: asyncio.StreamWriter) -> None:
