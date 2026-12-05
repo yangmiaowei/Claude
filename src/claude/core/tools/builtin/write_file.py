@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from claude.core.tools.base import BaseTool, ToolResult
+from claude.core.tools.paths import resolve_in_cwd
 
 _MAX_BYTES = 1 * 1024 * 1024  # 1 MB
 
@@ -30,13 +29,12 @@ class WriteFileTool(BaseTool):
         "required": ["path", "content"],
     }
 
-    # 写入文件内容；超 1MB 拒绝；禁止 .. 路径遍历；自动创建父目录
+    # 写入文件内容；超 1MB 拒绝；只允许写当前工作目录内的路径；自动创建父目录
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         path_str = str(params["path"])
         content = str(params["content"])
 
-        if ".." in Path(path_str).parts:
-            raise PermissionError(f"path traversal not allowed: {path_str}")
+        path = resolve_in_cwd(path_str)
 
         encoded = content.encode("utf-8")
         if len(encoded) > _MAX_BYTES:
@@ -46,7 +44,6 @@ class WriteFileTool(BaseTool):
                 error_type="runtime_error",
             )
 
-        path = Path(path_str)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 

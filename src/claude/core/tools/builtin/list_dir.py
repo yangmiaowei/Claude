@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from claude.core.tools.base import BaseTool, ToolResult
+from claude.core.tools.paths import resolve_in_cwd
 
 _MAX_DEPTH = 4
 _MAX_ENTRIES = 200
@@ -36,8 +37,7 @@ class ListDirTool(BaseTool):
         path_str = str(params.get("path") or ".")
         max_depth = min(int(str(params.get("max_depth") or 2)), _MAX_DEPTH)
 
-        if ".." in Path(path_str).parts:
-            raise PermissionError(f"path traversal not allowed: {path_str}")
+        resolve_in_cwd(path_str)
 
         root = Path(path_str)
         if not root.exists():

@@ -51,10 +51,13 @@ async def test_bash_stderr_merged() -> None:
 # 功能：验证 write_file 写入文件后内容可以被读取，返回字节数
 # 设计：写入临时目录，断言文件存在且内容一致；用 tmp_path fixture 自动清理
 @pytest.mark.asyncio
-async def test_write_file_creates_and_returns_size(tmp_path: Path) -> None:
+async def test_write_file_creates_and_returns_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     target = tmp_path / "out.txt"
     result = await WriteFileTool().invoke(
-        {"path": str(target), "content": "hello world"}
+        {"path": "out.txt", "content": "hello world"}
     )
     assert not result.is_error
     assert "11" in result.content  # "hello world" = 11 bytes
@@ -64,9 +67,12 @@ async def test_write_file_creates_and_returns_size(tmp_path: Path) -> None:
 # 功能：验证 write_file 自动创建不存在的父目录
 # 设计：路径包含两层不存在的子目录，确认写入后目录结构被创建
 @pytest.mark.asyncio
-async def test_write_file_creates_parent_dirs(tmp_path: Path) -> None:
+async def test_write_file_creates_parent_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     target = tmp_path / "a" / "b" / "file.txt"
-    result = await WriteFileTool().invoke({"path": str(target), "content": "x"})
+    result = await WriteFileTool().invoke({"path": "a/b/file.txt", "content": "x"})
     assert not result.is_error
     assert target.exists()
 
@@ -84,10 +90,13 @@ async def test_write_file_rejects_traversal() -> None:
 # 功能：验证 list_dir 输出包含目录中的文件名
 # 设计：在 tmp_path 创建已知结构，断言文件名出现在 content 中；不约束格式细节
 @pytest.mark.asyncio
-async def test_list_dir_shows_files(tmp_path: Path) -> None:
+async def test_list_dir_shows_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "foo.py").write_text("x")
     (tmp_path / "bar.md").write_text("y")
-    result = await ListDirTool().invoke({"path": str(tmp_path)})
+    result = await ListDirTool().invoke({"path": "."})
     assert not result.is_error
     assert "foo.py" in result.content
     assert "bar.md" in result.content
@@ -96,14 +105,17 @@ async def test_list_dir_shows_files(tmp_path: Path) -> None:
 # 功能：验证 list_dir 按 max_depth 限制递归深度（depth=1 时不展示孙级目录内容）
 # 设计：创建 parent/child/grandchild 三层，depth=1 时 grandchild 不应出现在输出中
 @pytest.mark.asyncio
-async def test_list_dir_respects_max_depth(tmp_path: Path) -> None:
+async def test_list_dir_respects_max_depth(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     child = tmp_path / "child"
     child.mkdir()
     grandchild = child / "grandchild"
     grandchild.mkdir()
     (grandchild / "deep.txt").write_text("x")
 
-    result = await ListDirTool().invoke({"path": str(tmp_path), "max_depth": 1})
+    result = await ListDirTool().invoke({"path": ".", "max_depth": 1})
     assert not result.is_error
     assert "child" in result.content
     assert "deep.txt" not in result.content
@@ -114,7 +126,7 @@ async def test_list_dir_respects_max_depth(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_list_dir_missing_path_raises() -> None:
     with pytest.raises(FileNotFoundError):
-        await ListDirTool().invoke({"path": "/this/does/not/exist"})
+        await ListDirTool().invoke({"path": "this/does/not/exist"})
 
 
 # 功能：验证 list_dir 拒绝包含 .. 的路径
@@ -123,3 +135,27 @@ async def test_list_dir_missing_path_raises() -> None:
 async def test_list_dir_rejects_traversal() -> None:
     with pytest.raises(PermissionError):
         await ListDirTool().invoke({"path": "../"})
+
+
+# 功能：验证 write_file 拒绝绝对路径，且目标文件不会被创建
+# 设计：目标放在 tmp_path 内（真实可写），排除权限不足导致的失败；断言文件不存在以确认拒绝发生在写入之前
+@pytest.mark.asyncio
+async def test_write_file_rejects_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "abs.txt"
+    with pytest.raises(PermissionError):
+        await WriteFileTool().invoke({"path": str(target), "content": "x"})
+    assert not target.exists()
+
+
+# 功能：验证 list_dir 拒绝列出工作目录之外的绝对路径
+# 设计：用必然存在的 "/" 作为目标，排除"路径不存在"的干扰
+@pytest.mark.asyncio
+async def test_list_dir_rejects_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(PermissionError):
+        await ListDirTool().invoke({"path": "/"})
