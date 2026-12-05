@@ -254,8 +254,12 @@ class CoreApp:
         self._broadcaster = IpcEventBroadcaster(trace=self._trace)
         self._bus.subscribe(self._broadcaster.handle)
         self._sessions_root = default_sessions_root()
-        store = SessionStore(self._sessions_root)
         assert self._config is not None
+        store = SessionStore(
+            self._sessions_root,
+            tool_result_limit=self._config.compaction.tool_result_limit,
+            tool_result_keep=self._config.compaction.tool_result_keep,
+        )
         try:
             compact_provider = AnthropicProvider(self._config.llm.default_model)
         except MissingApiKeyError as e:
