@@ -150,6 +150,42 @@ async def test_write_file_rejects_absolute_path(
     assert not target.exists()
 
 
+# 功能：验证递归时不进入指向工作目录外的目录符号链接，只列出链接本身
+# 设计：外部目录放一个特征文件名，断言它不出现在输出里；入口 "." 合法，漏洞只在递归阶段出现
+@pytest.mark.asyncio
+async def test_list_dir_does_not_follow_external_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret_marker.txt").write_text("x")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "escape").symlink_to(outside)
+    monkeypatch.chdir(work)
+    result = await ListDirTool().invoke({"path": ".", "max_depth": 3})
+    assert "escape@" in result.content
+    assert "secret_marker.txt" not in result.content
+
+
+# 功能：验证指向工作目录内部的目录符号链接同样不进入，并且自引用链接不会导致无限递归
+# 设计：统一"链接只列不进"的策略，比区分内外链接更简单，同时天然规避循环
+@pytest.mark.asyncio
+async def test_list_dir_does_not_follow_internal_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "inner.txt").write_text("x")
+    (tmp_path / "alias").symlink_to(real)
+    (real / "loop").symlink_to(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    result = await ListDirTool().invoke({"path": ".", "max_depth": 4})
+    assert result.content.count("inner.txt") == 1
+    assert "alias@" in result.content
+    assert "loop@" in result.content
+
+
 # 功能：验证 list_dir 拒绝列出工作目录之外的绝对路径
 # 设计：用必然存在的 "/" 作为目标，排除"路径不存在"的干扰
 @pytest.mark.asyncio
