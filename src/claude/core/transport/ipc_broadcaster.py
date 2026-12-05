@@ -15,6 +15,9 @@ from claude.core.trace.writer import TraceWriter
 
 logger = logging.getLogger(__name__)
 
+# 单个连接未发出的数据超过该值即视为慢客户端并断开，客户端可重连并用 replay_from_run 补齐
+_MAX_PENDING_BYTES = 8 * 1024 * 1024
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -49,8 +52,10 @@ class IpcEventBroadcaster:
     def unsubscribe(self, writer: asyncio.StreamWriter) -> None:
         self._subscriptions = [s for s in self._subscriptions if s.writer is not writer]
 
-    # 将事件推送到所有匹配的订阅客户端，写入失败时延迟清理死连接
+    # 将事件推送到所有匹配的订阅客户端；不等待 drain，死连接和积压过多的慢连接被移除
     async def handle(self, event: BaseModel) -> None:
+        # 整个方法不能有 await：它在 EventBus.publish 链路上，挂起会拖慢 Agent，
+        # 也会让 event.subscribe 的"先订阅再回放"出现漏事件的窗口
         event_dict = event.model_dump()
         event_type: str = event_dict.get("type", "")
         run_id: str | None = event_dict.get("run_id")
@@ -62,10 +67,12 @@ class IpcEventBroadcaster:
                 continue
             if not self._matches_scope(run_id, sub.scope):
                 continue
+            if sub.writer.is_closing():
+                dead.append(sub.writer)
+                continue
             try:
                 envelope = EventPushEnvelope(event=event_dict)
                 sub.writer.write(envelope.model_dump_json().encode() + b"\n")
-                await sub.writer.drain()
                 if self._trace is not None:
                     client_id = str(sub.writer.get_extra_info("peername", "<unknown>"))
                     self._trace.emit(
@@ -81,6 +88,11 @@ class IpcEventBroadcaster:
                     )
             except (ConnectionResetError, BrokenPipeError, OSError):
                 logger.debug("dead connection for sub %s, scheduling cleanup", sub.sub_id)
+                dead.append(sub.writer)
+                continue
+            if sub.writer.transport.get_write_buffer_size() > _MAX_PENDING_BYTES:
+                logger.warning("slow client for sub %s, disconnecting", sub.sub_id)
+                sub.writer.close()
                 dead.append(sub.writer)
 
         for writer in dead:
