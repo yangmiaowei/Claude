@@ -18,6 +18,7 @@ from claude.core.bus.events import (
     ToolCallStartedEvent,
 )
 from claude.core.config import ClaudeConfig
+from claude.core.llm.provider import MissingApiKeyError
 from claude.core.runner import AgentRunner
 
 
@@ -75,5 +76,8 @@ def cmd_run(goal: str, config: ClaudeConfig) -> None:
     runner = AgentRunner(config, extra_handlers=[printer.handle])
     try:
         asyncio.run(runner.run(goal))
+    except MissingApiKeyError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
     except KeyboardInterrupt:
         sys.exit(130)

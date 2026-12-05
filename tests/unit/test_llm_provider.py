@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from claude.core.events.bus import EventBus
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.llm.types import LlmResponse
 
 # --- helpers -----------------------------------------------------------------
@@ -171,9 +171,9 @@ async def test_text_accumulated_from_tokens() -> None:
     assert result.text == "foobarbaz"
 
 
-async def test_missing_api_key_raises_system_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    with pytest.raises(SystemExit):
+    with pytest.raises(MissingApiKeyError):
         AnthropicProvider(model="any")
 
 

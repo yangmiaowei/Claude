@@ -38,6 +38,9 @@ class AgentRunner:
 
     # 执行一次完整的 agent run: 生成 run_id、接线事件总线、驱动 AgentLoop
     async def run(self, goal: str) -> None:
+        # 0. 先构造 provider：缺 API key 时在创建任何文件之前失败
+        provider = self._provider or AnthropicProvider(self._config.llm.default_model)
+
         # 1. 为这次运行生成唯一 ID，创建对应目录
         run_id = new_run_id()
         run_path = self._runs_dir / run_id
@@ -48,8 +51,7 @@ class AgentRunner:
         for h in self._extra_handlers:  # StdoutPrinter 从这里进来
             bus.subscribe(h)
 
-        # 3. 准备 LLM、工具注册表、循环控制器
-        provider = self._provider or AnthropicProvider(self._config.llm.default_model)
+        # 3. 准备工具注册表、循环控制器
         register = ToolRegistry()
         register.register(ReadFileTool())
         loop = AgentLoop(provider, register, bus)

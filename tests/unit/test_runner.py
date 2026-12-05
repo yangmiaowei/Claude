@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from pydantic import BaseModel
 
 from claude.core.config import ClaudeConfig
 from claude.core.events.bus import EventBus
+from claude.core.llm.provider import MissingApiKeyError
 from claude.core.llm.types import LlmResponse, ToolCallBlock
 from claude.core.runner import AgentRunner
 
@@ -153,3 +155,16 @@ async def test_run_id_embedded_in_started_event(tmp_path: Path) -> None:
     finished = next(e for e in events if e.type == "run.finished")  # type: ignore[attr-defined]
     assert started.run_id == finished.run_id  # type: ignore[attr-defined]
     assert len(started.run_id) > 0  # type: ignore[attr-defined]
+
+
+# 功能：验证缺少 ANTHROPIC_API_KEY 时抛 MissingApiKeyError，且不会留下空的 run 目录
+# 设计：不注入 provider，走真实的 AnthropicProvider 构造路径；用独立的 runs 子目录断言其完全未被创建
+async def test_missing_api_key_creates_no_run_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    runs_dir = tmp_path / "runs"
+    runner = AgentRunner(_config(), runs_dir=runs_dir)
+    with pytest.raises(MissingApiKeyError):
+        await runner.run("goal")
+    assert not runs_dir.exists()
