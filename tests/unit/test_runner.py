@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from pydantic import BaseModel
 
 from claude.core.config import ClaudeConfig
@@ -309,3 +310,22 @@ async def test_session_registers_note_save_tool(tmp_path: Path) -> None:
     await runner.run_and_capture("remember", run_id="run-1", session=session, store=store)
 
     assert "Use Python 3.12" in store.read_notes("sess-1")
+
+
+# 功能：验证缺少 ANTHROPIC_API_KEY 时 run 以 failed/missing_api_key 正常结束，而不是把异常抛出 runner
+# 设计：不注入 provider，走真实构造路径；runner 跑在守护进程 task 里，异常外泄会导致无 run.finished 或进程退出
+async def test_missing_api_key_finishes_run_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    collected: list[BaseModel] = []
+
+    async def _collect(e: BaseModel) -> None:
+        collected.append(e)
+
+    runner = AgentRunner(_config(), extra_handlers=[_collect], runs_dir=tmp_path)
+    await runner.run("goal")
+    finished = [e for e in collected if getattr(e, "type", "") == "run.finished"]
+    assert len(finished) == 1
+    assert finished[0].status == "failed"  # type: ignore[attr-defined]
+    assert finished[0].reason == "missing_api_key"  # type: ignore[attr-defined]

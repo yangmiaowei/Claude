@@ -34,6 +34,46 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+# bool 是 int 的子类，integer / number 需要单独排除
+_JSON_TYPES: dict[str, tuple[type, ...]] = {
+    "string": (str,),
+    "integer": (int,),
+    "number": (int, float),
+    "boolean": (bool,),
+    "array": (list,),
+    "object": (dict,),
+}
+
+
+# 按 input_schema.properties 校验顶层参数的 JSON 类型，返回错误描述列表
+def _check_param_types(schema: dict[str, object], params: dict[str, object]) -> list[str]:
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return []
+    errors: list[str] = []
+    for name, value in params.items():
+        spec = props.get(name)
+        if not isinstance(spec, dict):
+            continue
+        expected = spec.get("type")
+        if not isinstance(expected, str) or expected not in _JSON_TYPES:
+            continue
+        ok = isinstance(value, _JSON_TYPES[expected])
+        if expected in ("integer", "number") and isinstance(value, bool):
+            ok = False
+        if not ok:
+            errors.append(f"{name} must be {expected}, got {type(value).__name__}")
+    return errors
+
+
+# 返回 input_schema.required 中缺失的参数描述（用于没有 params_model 的工具）
+def _missing_required(schema: dict[str, object], params: dict[str, object]) -> list[str]:
+    required = schema.get("required")
+    if not isinstance(required, list):
+        return []
+    return [f"missing required parameter: {name}" for name in required if name not in params]
+
+
 # 发布 ToolCallFailedEvent 并返回对应的 ToolResult
 async def _fail(
     bus: EventBus,
@@ -101,6 +141,14 @@ async def invoke_tool(
                 bus, run_id, tool_call,
                 "schema_error", str(exc), elapsed(),
             ) # schema_error 是给 agent 的纠错信号，不是给用户的决策请求
+    else:
+        schema_errors = _missing_required(tool.input_schema, tool_call.input)
+        schema_errors += _check_param_types(tool.input_schema, tool_call.input)
+        if schema_errors:
+            return await _fail(
+                bus, run_id, tool_call,
+                "schema_error", "; ".join(schema_errors), elapsed(),
+            )
 
     if permission_manager is not None:
         async def _emit_permission(raw: dict[str, Any]) -> None:
