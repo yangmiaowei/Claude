@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ from claude.core.context import ExecutionContext
 from claude.core.events.bus import EventBus, EventHandler
 from claude.core.events.writer import EventWriter
 from claude.core.llm.base import LLMProvider
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.loop import AgentLoop
 from claude.core.runs import RUNS_DIR, new_run_id
 from claude.core.task.manager import TaskManager
@@ -28,6 +29,8 @@ from claude.core.tools.builtin import (
 from claude.core.tools.registry import ToolRegistry
 from claude.core.trace.provider import TracingProvider
 from claude.core.trace.writer import TraceWriter
+
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -101,21 +104,23 @@ class AgentRunner:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id, goal=goal, ts=_now()))
 
-            provider: LLMProvider = self._provider or AnthropicProvider(
-                self._config.llm.default_model
-            )
-            if self._trace is not None:
-                provider = TracingProvider(
-                    provider,
-                    self._trace,
-                    include_payload=self._config.trace.include_llm_payload,
-                )
-            registry = self._build_registry(task_manager)
-            loop = AgentLoop(provider, registry, bus)
-
             cancelled = False
             try:
+                provider: LLMProvider = self._provider or AnthropicProvider(
+                    self._config.llm.default_model
+                )
+                if self._trace is not None:
+                    provider = TracingProvider(
+                        provider,
+                        self._trace,
+                        include_payload=self._config.trace.include_llm_payload,
+                    )
+                registry = self._build_registry(task_manager)
+                loop = AgentLoop(provider, registry, bus)
                 await loop.run(context)
+            except MissingApiKeyError as e:
+                logger.error("agent run %s aborted: %s", run_id, e)
+                context.mark_failed("missing_api_key")
             except asyncio.CancelledError:
                 cancelled = True
                 if not context.is_done():
