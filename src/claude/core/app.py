@@ -144,6 +144,7 @@ class CoreApp:
             self._bus.subscribe(self._trace_event_handler)  # 埋点 3: EventBus层
 
         self._broadcaster = IpcEventBroadcaster(trace=self._trace)  # 埋点 2: IpcEventBroadcaster
+        self._bus.subscribe(self._broadcaster.handle)
 
         server = SocketServer(
             self._config.host,
