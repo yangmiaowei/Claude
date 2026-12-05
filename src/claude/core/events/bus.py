@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 
 from pydantic import BaseModel
 
 type EventHandler = Callable[[BaseModel], Awaitable[None]]
+
+logger = logging.getLogger(__name__)
 
 
 class EventBus:
@@ -15,7 +18,14 @@ class EventBus:
     def subscribe(self, handler: EventHandler) -> None:
         self._subscribers.append(handler)
 
-    # 按注册顺序依次调用所有订阅者
+    # 按注册顺序依次调用所有订阅者；单个订阅者出错只记日志，不影响其它订阅者和发布方
     async def publish(self, event: BaseModel) -> None:
         for handler in self._subscribers:
-            await handler(event)
+            try:
+                await handler(event)
+            except Exception:
+                logger.exception(
+                    "event subscriber %r failed on %s",
+                    handler,
+                    getattr(event, "type", type(event).__name__),
+                )

@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from claude.core.events.bus import EventBus
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.llm.types import LlmResponse
 
 # --- helpers -----------------------------------------------------------------
@@ -185,11 +185,11 @@ async def test_text_accumulated_from_tokens() -> None:
     assert result.text == "foobarbaz"
 
 
-# 功能：验证缺少 ANTHROPIC_API_KEY 时 provider 初始化立即 SystemExit 而非等到调用时才报错
-# 设计：用 monkeypatch 清除环境变量后实例化，确认 fail-fast 行为，防止"幽灵 run"（有 started 但无 finished 事件）
-async def test_missing_api_key_raises_system_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+# 功能：验证缺少 ANTHROPIC_API_KEY 时 provider 初始化立即抛 MissingApiKeyError
+# 设计：用 monkeypatch 清除环境变量后实例化确认 fail-fast；不用 SystemExit，否则在守护进程 task 中会终止进程
+async def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    with pytest.raises(SystemExit):
+    with pytest.raises(MissingApiKeyError):
         AnthropicProvider(model="any")
 
 

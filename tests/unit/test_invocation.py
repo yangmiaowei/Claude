@@ -143,3 +143,46 @@ async def test_runtime_exception_gives_runtime_error() -> None:
 async def test_started_event_always_first() -> None:
     result, events = await _run(ToolRegistry(), _call("nonexistent"))
     assert events[0].type == "tool.call_started"  # type: ignore[attr-defined]
+
+
+class _TypedTool(BaseTool):
+    name = "typed"
+    description = "Has typed params"
+    input_schema: dict[str, object] = {
+        "type": "object",
+        "properties": {"count": {"type": "integer"}, "tags": {"type": "array"}},
+        "required": ["count"],
+    }
+
+    async def invoke(self, params: dict[str, object]) -> ToolResult:
+        return ToolResult(content="ok")
+
+
+# 功能：验证参数类型与 input_schema 不符时返回 schema_error，工具本身不会被调用
+# 设计：传字符串 "3" 给 integer 字段模拟 LLM 常见错误；检查错误信息点名字段，便于模型自我纠正
+async def test_wrong_param_type_gives_schema_error() -> None:
+    registry = ToolRegistry()
+    registry.register(_TypedTool())
+    result, _ = await _run(registry, _call("typed", {"count": "3"}))
+    assert result.is_error
+    assert result.error_type == "schema_error"
+    assert "count" in result.content
+
+
+# 功能：验证布尔值不会被当成 integer 通过校验
+# 设计：Python 中 bool 是 int 的子类，isinstance 会误判，单独锁住这个边界
+async def test_bool_is_not_integer() -> None:
+    registry = ToolRegistry()
+    registry.register(_TypedTool())
+    result, _ = await _run(registry, _call("typed", {"count": True}))
+    assert result.error_type == "schema_error"
+
+
+# 功能：验证类型正确时正常执行，未在 properties 中声明的额外参数不受影响
+# 设计：混入一个 schema 未声明的字段，确认校验只约束已声明字段，不会误伤
+async def test_correct_param_types_pass() -> None:
+    registry = ToolRegistry()
+    registry.register(_TypedTool())
+    result, _ = await _run(registry, _call("typed", {"count": 3, "tags": ["a"], "extra": 1}))
+    assert not result.is_error
+    assert result.content == "ok"

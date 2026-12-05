@@ -12,7 +12,7 @@ from claude.core.context import ExecutionContext
 from claude.core.events.bus import EventBus, EventHandler
 from claude.core.events.writer import EventWriter
 from claude.core.llm.base import LLMProvider
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.loop import AgentLoop
 from claude.core.permissions.manager import PermissionManager
 from claude.core.runs import RUNS_DIR, new_run_id
@@ -33,6 +33,8 @@ from claude.core.tools.builtin import (
 from claude.core.tools.registry import ToolRegistry
 from claude.core.trace.provider import TracingProvider
 from claude.core.trace.writer import TraceWriter
+
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -156,6 +158,9 @@ class AgentRunner:
                     session_id=session.id if session is not None else "",
                 )
                 await loop.run(context)
+            except MissingApiKeyError as e:
+                logger.error("agent run %s aborted: %s", run_id, e)
+                context.mark_failed("missing_api_key")
             except asyncio.CancelledError:
                 cancelled = True
                 if not context.is_done():
