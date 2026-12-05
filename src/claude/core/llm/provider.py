@@ -37,6 +37,11 @@ _SYSTEM_PROMPT = (
 )
 
 
+# SystemExit 在守护进程的 asyncio task 里会直接终止整个进程，所以缺 key 时抛普通异常
+class MissingApiKeyError(RuntimeError):
+    pass
+
+
 # 返回当前 UTC 时间的 ISO 8601 字符串
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -48,7 +53,7 @@ class AnthropicProvider:
         if client is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY")
             if not api_key:
-                raise SystemExit("ANTHROPIC_API_KEY not set")
+                raise MissingApiKeyError("ANTHROPIC_API_KEY not set")
             self._client: Any = anthropic.AsyncAnthropic(api_key=api_key)
         else:
             self._client = client

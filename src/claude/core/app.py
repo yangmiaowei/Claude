@@ -36,7 +36,7 @@ from claude.core.bus.commands import (
 from claude.core.bus.envelope import EventPushEnvelope
 from claude.core.config import ClaudeConfig, get_config
 from claude.core.events.bus import EventBus
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.logging_setup import setup_logging
 from claude.core.permissions.manager import PermissionManager
 from claude.core.permissions.storage import load_policy_file
@@ -228,7 +228,10 @@ class CoreApp:
         sessions_root = Path("~/.claude/sessions").expanduser()
         store = SessionStore(sessions_root)
         assert self._config is not None
-        compact_provider = AnthropicProvider(self._config.llm.default_model)
+        try:
+            compact_provider = AnthropicProvider(self._config.llm.default_model)
+        except MissingApiKeyError as e:
+            raise SystemExit(str(e)) from e
         self._sessions = SessionManager(
             store,
             runner_factory=lambda: AgentRunner(

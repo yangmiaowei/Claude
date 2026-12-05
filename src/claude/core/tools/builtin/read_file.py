@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from pydantic import BaseModel, ConfigDict
 
 from claude.core.tools.base import BaseTool, ToolResult
+from claude.core.tools.paths import resolve_in_cwd
 
 _MAX_BYTES = 512 * 1024  # 512 KB
 
@@ -33,14 +32,11 @@ class ReadFileTool(BaseTool):
         "required": ["path"],
     }
 
-    # 读取文件内容；超 512KB 截断；禁止 .. 路径遍历
+    # 读取文件内容；超 512KB 截断；只允许读取当前工作目录内的文件
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         path_str = ReadFileParams.model_validate(params).path
 
-        if ".." in Path(path_str).parts:
-            raise PermissionError(f"path traversal not allowed: {path_str}")
-
-        path = Path(path_str)
+        path = resolve_in_cwd(path_str)
         raw = path.read_bytes()  # raises FileNotFoundError if absent
         truncated = len(raw) > _MAX_BYTES
         text = raw[:_MAX_BYTES].decode("utf-8", errors="replace")
