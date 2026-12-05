@@ -29,6 +29,7 @@ from claude.core.transport.ipc_broadcaster import IpcEventBroadcaster
 logger = logging.getLogger(__name__)
 
 type CommandHandler = Callable[[dict[str, Any]], Awaitable[Any]]
+type DisconnectHook = Callable[[asyncio.StreamWriter], None]
 
 # 每个连接处理协程中，当前正在处理的 writer（供 handler 读取连接上下文）
 _writer_var: ContextVar[asyncio.StreamWriter] = ContextVar("_writer_var")
@@ -47,11 +48,13 @@ _MAX_LINE_BYTES = 1 * 1024 * 1024  # 1 MB per frame
 
 class SocketServer:
     def __init__(
-        self, 
-        host: str, 
-        port: int, 
+        self,
+        host: str,
+        port: int,
         broadcaster: IpcEventBroadcaster | None = None,
         trace: TraceWriter | None = None,
+        *,
+        on_disconnect: DisconnectHook | None = None,
     ) -> None:
         self._host = host
         self._port = port
@@ -59,6 +62,7 @@ class SocketServer:
         self._server: asyncio.AbstractServer | None = None
         self._broadcaster = broadcaster
         self._trace = trace
+        self._on_disconnect = on_disconnect
 
     # 注册一个方法名对应的命令处理函数
     def register(self, method: str, handler: CommandHandler) -> None:
@@ -100,6 +104,11 @@ class SocketServer:
         try:
             await self._read_loop(reader, writer)
         finally:
+            if self._on_disconnect is not None:
+                try:
+                    self._on_disconnect(writer)
+                except Exception:
+                    logger.exception("on_disconnect hook failed for %s", peer)
             if self._broadcaster is not None:
                 self._broadcaster.unsubscribe(writer)
             writer.close()
