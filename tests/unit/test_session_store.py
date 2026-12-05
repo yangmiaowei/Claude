@@ -89,3 +89,21 @@ def test_notes_read_and_append(tmp_path: Path) -> None:
     notes = store.read_notes("sess-1")
     assert "Python 3.12" in notes
     assert "run-1" in notes
+
+
+# 功能：验证构造时传入的 tool_result_limit/keep 会作用于 read_messages
+# 设计：写入超长 tool_result，用很小的 limit/keep 构造 store，断言截断按自定义阈值生效
+def test_read_messages_uses_configured_tool_result_budget(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path, tool_result_limit=100, tool_result_keep=40)
+    long = "x" * 200
+    store.append_message(
+        "sess-1",
+        "user",
+        [{"type": "tool_result", "tool_use_id": "t1", "content": long}],
+        run_id="run-1",
+    )
+    messages = store.read_messages("sess-1")
+    content = messages[0]["content"][0]["content"]
+    assert content.startswith("x" * 40)
+    assert "chars omitted" in content
+    assert len(content) < len(long)

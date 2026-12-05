@@ -16,7 +16,11 @@ from claude.core.llm.base import LLMProvider
 from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.loop import AgentLoop
 from claude.core.mcp.server import McpServerManager
-from claude.core.memory.loader import load_context_file
+from claude.core.memory.loader import (
+    default_global_context_path,
+    default_project_context_path,
+    load_context_file,
+)
 from claude.core.permissions.manager import PermissionManager
 from claude.core.runs import RUNS_DIR, new_run_id
 from claude.core.session.model import Session
@@ -163,8 +167,8 @@ class AgentRunner:
             notes = ""
         run_path.mkdir(parents=True, exist_ok=True)
 
-        global_ctx = load_context_file(Path("~/.claude/context.md").expanduser())
-        project_ctx = load_context_file(Path(".claude/context.md"))
+        global_ctx = load_context_file(default_global_context_path())
+        project_ctx = load_context_file(default_project_context_path())
 
         task_manager = TaskManager(run_path / ".tasks")
 

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from claude.core.bus.envelope import HandlerError
 from claude.core.bus.events import (
+    ContextCompactedEvent,
     SessionClosedEvent,
     SessionCreatedEvent,
     SessionMessageReceivedEvent,
@@ -160,7 +161,7 @@ class SessionManager:
 
     # 手动压缩指定 session 的 thread，将摘要持久化写入 thread.jsonl
     async def compact(self, sid: str, focus: str = "") -> Any:
-        self._get_session(sid)  # 存在性校验
+        session = self._get_session(sid)
         lock = self._locks[sid]
         if lock.locked():
             raise HandlerError(SESSION_BUSY, "session busy")
@@ -179,6 +180,16 @@ class SessionManager:
                 {"role": "user", "content": result.summary_text},
                 {"role": "assistant", "content": "Understood, I'll continue from this summary."},
             ])
+            run_id = session.run_ids[-1] if session.run_ids else "manual"
+            await self._bus.publish(
+                ContextCompactedEvent(
+                    session_id=sid,
+                    run_id=run_id,
+                    original_tokens=result.original_token_estimate,
+                    summary_tokens=result.summary_tokens,
+                    ts=_now(),
+                )
+            )
             return SessionCompactResult(
                 summary_tokens=result.summary_tokens,
                 saved_tokens=max(0, result.original_token_estimate - result.summary_tokens),

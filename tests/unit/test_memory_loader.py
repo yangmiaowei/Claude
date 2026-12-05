@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from claude.core.memory.loader import load_context_file
+import pytest
+
+from claude.core.memory.loader import (
+    default_global_context_path,
+    default_project_context_path,
+    load_context_file,
+)
 
 
 # 功能：验证文件存在时返回去除首尾空格的完整内容
@@ -28,3 +34,17 @@ def test_load_empty_file(tmp_path: Path) -> None:
     ctx.write_text("   \n\n  ", encoding="utf-8")
     result = load_context_file(ctx)
     assert result == ""
+
+
+# 功能：验证 CLAUDE_GLOBAL_CONTEXT / CLAUDE_PROJECT_CONTEXT 可覆盖默认路径
+# 设计：用 monkeypatch 设环境变量，断言解析结果指向给定路径
+def test_context_path_env_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    global_path = tmp_path / "global.md"
+    project_path = tmp_path / "project.md"
+    monkeypatch.setenv("CLAUDE_GLOBAL_CONTEXT", str(global_path))
+    monkeypatch.setenv("CLAUDE_PROJECT_CONTEXT", str(project_path))
+    assert default_global_context_path() == global_path.expanduser()
+    assert default_project_context_path() == project_path.expanduser()
+    monkeypatch.delenv("CLAUDE_GLOBAL_CONTEXT", raising=False)
+    monkeypatch.delenv("CLAUDE_PROJECT_CONTEXT", raising=False)
+    assert "context.md" in str(default_global_context_path())
