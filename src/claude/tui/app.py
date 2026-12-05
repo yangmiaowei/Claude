@@ -4,6 +4,7 @@ import asyncio
 import json
 from typing import Any
 
+from rich.markup import escape
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
@@ -32,10 +33,10 @@ class LLMStreamBlock(Static):
         super().__init__("")
         self._text = ""
 
-    # 追加一个 token 并刷新显示
+    # 追加一个 token 并刷新显示（转义 markup，避免模型输出里的 [] 被当成样式）
     def append_token(self, token: str) -> None:
         self._text += token
-        self.update(self._text)
+        self.update(escape(self._text))
 
 
 class ToolCallBlock(Widget):
@@ -62,13 +63,13 @@ class ToolCallBlock(Widget):
         yield Static(self._summary(), classes="summary")
         yield Static("", classes="detail")
 
-    # 生成摘要行文本
+    # 生成摘要行文本（params/output 先 escape，再包进样式标签）
     def _summary(self) -> str:
-        params_pre = _preview(self._params_full, 60)
+        params_pre = escape(_preview(self._params_full, 60))
         icon = "[bold yellow]✎[/bold yellow]"
         line = f"  {icon} [bold]{self._tool_name}[/bold]  [dim]{params_pre}[/dim]"
         if self._finished:
-            out_pre = _preview(self._output, 50)
+            out_pre = escape(_preview(self._output, 50))
             color = "red" if self._is_error else "dim"
             hint = "  [dim]▸ click to expand[/dim]" if len(self._output) > 50 else ""
             line += (
@@ -95,8 +96,8 @@ class ToolCallBlock(Widget):
         else:
             detail = self.query_one(".detail", Static)
             detail.update(
-                f"[dim]params:[/dim]\n    {self._params_full}\n"
-                f"[dim]output:[/dim]\n    {self._output}\n"
+                f"[dim]params:[/dim]\n    {escape(self._params_full)}\n"
+                f"[dim]output:[/dim]\n    {escape(self._output)}\n"
                 f"[dim]elapsed:[/dim] {self._elapsed_ms}ms"
             )
             self.add_class("expanded")
