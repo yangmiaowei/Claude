@@ -181,3 +181,28 @@ async def test_correct_param_types_pass() -> None:
     result, _ = await _run(registry, _call("typed", {"count": 3, "tags": ["a"], "extra": 1}))
     assert not result.is_error
     assert result.content == "ok"
+
+
+class _NumberTool(BaseTool):
+    name = "number"
+    description = "Has a number param"
+    input_schema: dict[str, object] = {
+        "type": "object",
+        "properties": {"ratio": {"type": "number"}},
+        "required": ["ratio"],
+    }
+
+    async def invoke(self, params: dict[str, object]) -> ToolResult:
+        return ToolResult(content="ok")
+
+
+# 功能：验证 number 类型同时接受 int 和 float，但拒绝 bool
+# 设计：number 的合法集合比 integer 大，bool 同样是 int 子类，三种取值放在一起锁住完整边界
+async def test_number_accepts_int_and_float_rejects_bool() -> None:
+    registry = ToolRegistry()
+    registry.register(_NumberTool())
+    for ok in (1, 0.5):
+        result, _ = await _run(registry, _call("number", {"ratio": ok}))
+        assert not result.is_error, ok
+    result, _ = await _run(registry, _call("number", {"ratio": False}))
+    assert result.error_type == "schema_error"
