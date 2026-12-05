@@ -127,7 +127,7 @@ class AgentRunner:
         )
         prefill_len = len(history)  # 本轮 run 开始时历史 messages 的长度
 
-        async with EventWriter(run_path / "events.jsonl") as writer:
+        async with EventWriter(run_path / "events.jsonl", run_id=run_id) as writer:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id, goal=goal, ts=_now()))
 
