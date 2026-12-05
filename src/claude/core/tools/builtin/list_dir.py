@@ -58,10 +58,12 @@ class ListDirTool(BaseTool):
                     lines.append(f"{prefix}... (truncated)")
                     return
                 connector = "└── " if i == len(entries) - 1 else "├── "
-                suffix = "/" if entry.is_dir() else ""
+                # 符号链接只列出不进入：避免逃逸出工作目录，也避免循环链接
+                is_link = entry.is_symlink()
+                suffix = "@" if is_link else "/" if entry.is_dir() else ""
                 lines.append(f"{prefix}{connector}{entry.name}{suffix}")
                 count += 1
-                if entry.is_dir() and depth < max_depth:
+                if not is_link and entry.is_dir() and depth < max_depth:
                     extension = "    " if i == len(entries) - 1 else "│   "
                     _walk(entry, depth + 1, prefix + extension)
 
