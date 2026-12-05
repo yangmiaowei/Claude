@@ -37,7 +37,7 @@ uv run claude --version
 
 ## Architecture
 
-This is a **dual-process** local AI agent system. `claude-core` is a persistent daemon; `claude` and `claude-tui` are clients that connect to it over a Unix domain socket.
+This is a **dual-process** local AI agent system. `claude-core` is a persistent daemon; `claude` and `claude-tui` are clients that connect to it over TCP loopback (default `127.0.0.1:7437`).
 
 ```
 claude-core (daemon)
