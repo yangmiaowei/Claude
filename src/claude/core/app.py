@@ -39,7 +39,7 @@ from claude.core.permissions.manager import PermissionManager
 from claude.core.permissions.storage import load_policy_file
 from claude.core.runner import AgentRunner
 from claude.core.runs import events_file, new_run_id
-from claude.core.session import SessionManager, SessionStore
+from claude.core.session import SessionManager, SessionStore, default_sessions_root
 from claude.core.trace.record import TraceRecord
 from claude.core.trace.writer import TraceWriter
 from claude.core.transport.ipc_broadcaster import IpcEventBroadcaster
@@ -61,6 +61,7 @@ class CoreApp:
         self._config: ClaudeConfig | None = None
         self._running_runs: set[asyncio.Task[Any]] = set()
         self._sessions: SessionManager | None = None
+        self._sessions_root: Path | None = None
         self._permission_manager: PermissionManager | None = None
 
     # 处理 core.ping 请求，返回服务版本、运行时长和接收时间
@@ -168,9 +169,8 @@ class CoreApp:
     ) -> int:
         path = events_file(run_id)
         if not path.exists():
-            for candidate in Path("~/.claude/sessions").expanduser().glob(
-                f"*/runs/{run_id}/events.jsonl"
-            ):
+            root = self._sessions_root or default_sessions_root()
+            for candidate in root.glob(f"*/runs/{run_id}/events.jsonl"):
                 path = candidate
                 break
         if not path.exists():
@@ -220,8 +220,8 @@ class CoreApp:
 
         self._broadcaster = IpcEventBroadcaster(trace=self._trace)  # 埋点 2: IpcEventBroadcaster
         self._bus.subscribe(self._broadcaster.handle)
-        sessions_root = Path("~/.claude/sessions").expanduser()
-        store = SessionStore(sessions_root)
+        self._sessions_root = default_sessions_root()
+        store = SessionStore(self._sessions_root)
         self._sessions = SessionManager(
             store,
             runner_factory=lambda: AgentRunner(
@@ -231,6 +231,12 @@ class CoreApp:
                 permission_manager=self._permission_manager,
             ),
             bus=self._bus,
+        )
+        loaded = self._sessions.load_from_store()
+        logger.info(
+            "sessions root=%s loaded=%s",
+            self._sessions_root,
+            loaded,
         )
 
         server = SocketServer(
