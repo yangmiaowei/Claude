@@ -36,7 +36,7 @@ from claude.core.bus.commands import (
 from claude.core.bus.envelope import EventPushEnvelope
 from claude.core.config import ClaudeConfig, get_config
 from claude.core.events.bus import EventBus
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.logging_setup import setup_logging
 from claude.core.mcp.server import McpServerManager
 from claude.core.permissions.manager import PermissionManager
@@ -233,8 +233,11 @@ class CoreApp:
         sessions_root = Path("~/.claude/sessions").expanduser()
         store = SessionStore(sessions_root)
         assert self._config is not None
-        compact_provider = AnthropicProvider(self._config.llm.default_model)
-        
+        try:
+            compact_provider = AnthropicProvider(self._config.llm.default_model)
+        except MissingApiKeyError as e:
+            raise SystemExit(str(e)) from e
+
         self._mcp_manager = McpServerManager()
         if self._config.mcp.servers:
             logger.info("mcp: starting %d server(s)", len(self._config.mcp.servers))
