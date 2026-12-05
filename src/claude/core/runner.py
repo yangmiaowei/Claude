@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,11 +11,13 @@ from claude.core.context import ExecutionContext
 from claude.core.events.bus import EventBus, EventHandler
 from claude.core.events.writer import EventWriter
 from claude.core.llm.base import LLMProvider
-from claude.core.llm.provider import AnthropicProvider
+from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.loop import AgentLoop
 from claude.core.runs import RUNS_DIR, new_run_id
 from claude.core.tools.builtin.read_file import ReadFileTool
 from claude.core.tools.registry import ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -58,14 +61,16 @@ class AgentRunner:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id, goal=goal, ts=_now()))
 
-            provider = self._provider or AnthropicProvider(self._config.llm.default_model)
-            registry = ToolRegistry()
-            registry.register(ReadFileTool())
-            loop = AgentLoop(provider, registry, bus)
-
             cancelled = False
             try:
+                provider = self._provider or AnthropicProvider(self._config.llm.default_model)
+                registry = ToolRegistry()
+                registry.register(ReadFileTool())
+                loop = AgentLoop(provider, registry, bus)
                 await loop.run(context)
+            except MissingApiKeyError as e:
+                logger.error("agent run %s aborted: %s", run_id, e)
+                context.mark_failed("missing_api_key")
             except asyncio.CancelledError:
                 cancelled = True
                 if not context.is_done():
