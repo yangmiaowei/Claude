@@ -17,7 +17,7 @@ from claude.core.bus.commands import (
     EventSubscribeResult,
     PongResult,
 )
-from claude.core.bus.envelope import EventPushEnvelope
+from claude.core.bus.envelope import APPLICATION_ERROR, EventPushEnvelope, HandlerError
 from claude.core.config import ClaudeConfig, get_config
 from claude.core.events.bus import EventBus
 from claude.core.logging_setup import setup_logging
@@ -54,7 +54,7 @@ class CoreApp:
         cmd = AgentRunCommand.model_validate(params)
 
         if self._current_run_task is not None and not self._current_run_task.done():
-            raise RuntimeError("a run is already in progress")
+            raise HandlerError(APPLICATION_ERROR, "a run is already in progress")
 
         run_id = new_run_id()
         runner = AgentRunner(self._config, bus=self._bus)
