@@ -147,14 +147,16 @@ class CoreApp:
         cmd = EventSubscribeCommand.model_validate(params)
         writer = get_connection_writer()
 
+        # 先订阅再回放，且订阅与读文件之间不能有 await：
+        # 订阅前发布的事件已在文件里，订阅后发布的事件只走实时推送，两者不重不漏
+        assert self._broadcaster is not None
+        sub_id = self._broadcaster.subscribe(writer, cmd.topics, cmd.scope)
         replayed_count = 0
         if cmd.replay_from_run is not None:
             replayed_count = await self._replay_events(
                 cmd.replay_from_run, writer, cmd.topics
             )
 
-        assert self._broadcaster is not None
-        sub_id = self._broadcaster.subscribe(writer, cmd.topics, cmd.scope)
         return EventSubscribeResult(subscription_id=sub_id, replayed_count=replayed_count)
 
     # 从 events.jsonl 向 writer 回放匹配 topic 的历史事件，返回已回放条数
