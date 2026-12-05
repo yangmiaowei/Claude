@@ -100,6 +100,7 @@ class SessionManager:
             self._store.write_meta(session)
 
             # Skill 解析：检测 "/" 前缀，展开为系统提示覆盖和工具白名单
+            # system 用替换后的模板；goal / thread 仍保留原始斜杠命令便于回放
             goal = content
             system_prompt_override: str | None = None
             tool_whitelist: list[str] | None = None
@@ -109,8 +110,9 @@ class SessionManager:
                 arguments = parts[1] if len(parts) > 1 else ""
                 skill = self._skill_loader.resolve(skill_name)
                 if skill is not None:
-                    goal = self._skill_loader.render_prompt(skill, arguments)
-                    system_prompt_override = skill.system_prompt_template
+                    system_prompt_override = self._skill_loader.render_prompt(
+                        skill, arguments
+                    )
                     tool_whitelist = skill.allowed_tools or None
                     await self._bus.publish(
                         SkillInvokedEvent(
