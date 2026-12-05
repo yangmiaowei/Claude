@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,10 +13,17 @@ logger = logging.getLogger(__name__)
 
 MessageContent = str | list[dict[str, Any]]
 
+_DEFAULT_SESSIONS_ROOT = "~/.claude/sessions"
+
 
 # 返回当前 UTC 时间的 ISO 8601 字符串
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+# 解析 session 根目录：CLAUDE_SESSIONS_DIR 优先，否则 ~/.claude/sessions
+def default_sessions_root() -> Path:
+    return Path(os.environ.get("CLAUDE_SESSIONS_DIR", _DEFAULT_SESSIONS_ROOT)).expanduser()
 
 
 class SessionStore:
@@ -23,6 +31,11 @@ class SessionStore:
     def __init__(self, root: Path) -> None:
         self._root = root.expanduser()
         self._root.mkdir(parents=True, exist_ok=True)
+
+    # 返回 session 存储根目录
+    @property
+    def root(self) -> Path:
+        return self._root
 
     # 返回指定 session 的目录路径
     def session_dir(self, sid: str) -> Path:
@@ -45,6 +58,19 @@ class SessionStore:
     def read_meta(self, sid: str) -> Session:
         data = json.loads((self.session_dir(sid) / "meta.json").read_text(encoding="utf-8"))
         return Session.from_dict(data)
+
+    # 扫描根目录下全部可解析的 meta.json（坏文件跳过并打日志）
+    def list_metas(self) -> list[Session]:
+        if not self._root.exists():
+            return []
+        sessions: list[Session] = []
+        for meta_path in sorted(self._root.glob("*/meta.json")):
+            sid = meta_path.parent.name
+            try:
+                sessions.append(self.read_meta(sid))
+            except Exception as e:
+                logger.warning("skip broken session meta sid=%s: %s", sid, e)
+        return sessions
 
     # 追加一条 Anthropic API 消息到 thread.jsonl
     def append_message(
