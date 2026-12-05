@@ -57,7 +57,7 @@ class AgentRunner:
             max_steps=self._config.agent.max_steps,
         )
 
-        async with EventWriter(run_path / "events.jsonl") as writer:
+        async with EventWriter(run_path / "events.jsonl", run_id=run_id) as writer:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id, goal=goal, ts=_now()))
 
