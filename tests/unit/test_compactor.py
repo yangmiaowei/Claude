@@ -72,6 +72,8 @@ async def test_compact_replaces_context_messages(tmp_path: Path) -> None:
     assert len(ctx.messages) == 2
     assert ctx.messages[0]["role"] == "user"
     assert ctx.messages[1]["role"] == "assistant"
+    assert ctx.persist_base == 2
+    assert ctx.compacted_during_run is True
 
 
 # 功能：验证 compact() 在 session 目录写入 summary_*.md 文件

@@ -43,6 +43,13 @@ DEFAULT_POLICIES: dict[str, ToolPolicy] = {
     "read_file":  ToolPolicy(default=PermissionDecision.ALLOW),
     "list_dir":   ToolPolicy(default=PermissionDecision.ALLOW),
     "note_save":  ToolPolicy(default=PermissionDecision.ALLOW),
+    # 任务图与子 agent 编排是框架内工具，无直接副作用，默认放行
+    "task_create":  ToolPolicy(default=PermissionDecision.ALLOW),
+    "task_update":  ToolPolicy(default=PermissionDecision.ALLOW),
+    "task_list":    ToolPolicy(default=PermissionDecision.ALLOW),
+    "task_get":     ToolPolicy(default=PermissionDecision.ALLOW),
+    "spawn_agent":  ToolPolicy(default=PermissionDecision.ALLOW),
+    "agent_result": ToolPolicy(default=PermissionDecision.ALLOW),
 }
 
 # 未在 DEFAULT_POLICIES 中登记的工具的兜底策略

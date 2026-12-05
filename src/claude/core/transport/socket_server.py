@@ -64,6 +64,8 @@ class SocketServer:
         self._trace = trace
         self._on_disconnect = on_disconnect
         self._active_writers: set[asyncio.StreamWriter] = set()
+        # 每连接一把写锁，避免 create_task 后并发 _send 交错 NDJSON 行
+        self._write_locks: dict[int, asyncio.Lock] = {}
 
     # 注册一个方法名对应的命令处理函数
     def register(self, method: str, handler: CommandHandler) -> None:
@@ -111,10 +113,12 @@ class SocketServer:
         peer = writer.get_extra_info("peername", "<unknown>")
         logger.debug("client connected: %s", peer)
         self._active_writers.add(writer)
+        self._write_locks[id(writer)] = asyncio.Lock()
         try:
             await self._read_loop(reader, writer)
         finally:
             self._active_writers.discard(writer)
+            self._write_locks.pop(id(writer), None)
             if self._on_disconnect is not None:
                 try:
                     self._on_disconnect(writer)
@@ -240,20 +244,24 @@ class SocketServer:
         *,
         run_id: str | None = None,
     ) -> None:
-        writer.write(msg.model_dump_json().encode() + b"\n")
-        await writer.drain()
-        if self._trace is not None:
-            kind = "error" if isinstance(msg, JsonRpcError) else "response"
-            client_id = str(writer.get_extra_info("peername", "<unknown>"))
-            self._trace.emit(
-                TraceRecord(
-                    ts=_now(),
-                    direction="CORE→CLIENT",
-                    layer="ipc",
-                    kind=kind,
-                    run_id=run_id,
-                    client_id=client_id,
-                    data=msg.model_dump(),
+        lock = self._write_locks.get(id(writer))
+        if lock is None:
+            lock = asyncio.Lock()
+            self._write_locks[id(writer)] = lock
+        async with lock:
+            writer.write(msg.model_dump_json().encode() + b"\n")
+            await writer.drain()
+            if self._trace is not None:
+                kind = "error" if isinstance(msg, JsonRpcError) else "response"
+                client_id = str(writer.get_extra_info("peername", "<unknown>"))
+                self._trace.emit(
+                    TraceRecord(
+                        ts=_now(),
+                        direction="CORE→CLIENT",
+                        layer="ipc",
+                        kind=kind,
+                        run_id=run_id,
+                        client_id=client_id,
+                        data=msg.model_dump(),
+                    )
                 )
-            )
-            

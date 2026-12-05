@@ -140,6 +140,20 @@ def test_unknown_tool_default_is_ask() -> None:
     assert evaluate("some_future_tool", {}) == PermissionDecision.ASK
 
 
+# 功能：验证 task_* / spawn_agent / agent_result 默认 ALLOW，避免编排工具反复弹审批
+# 设计：这些是框架内无直接副作用的工具；MCP 等未登记工具仍走 ASK
+def test_orchestration_tools_default_allow() -> None:
+    for name in (
+        "task_create",
+        "task_update",
+        "task_list",
+        "task_get",
+        "spawn_agent",
+        "agent_result",
+    ):
+        assert evaluate(name, {}) == PermissionDecision.ALLOW
+
+
 # ── non-bash tools ─────────────────────────────────────────────────────────────
 
 # 功能：验证非 bash 工具的 patterns 不参与评估（patterns 仅对 bash 生效）
