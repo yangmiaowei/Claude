@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from claude.core.config import ClaudeConfig
@@ -62,7 +63,41 @@ class StdoutPrinter:
             print(f"[run] {event.get('status', '')}  {event.get('steps')} steps  {elapsed:.1f}s")
 
 
-# 异步核心：连接 daemon，订阅事件，触发 run，等待 run.finished
+type EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class RunEventFilter:
+    # 从全局事件流中只挑出本次 run（及其派生子 run）的事件转交给 deliver
+    def __init__(self, deliver: EventCallback) -> None:
+        self._deliver = deliver
+        self._run_ids: set[str] = set()
+        self._bound = False
+        self._pending: list[dict[str, Any]] = []
+
+    # 作为 SocketClient 事件回调：run_id 未知前先缓存，之后按 run_id 过滤
+    async def on_event(self, event: dict[str, Any]) -> None:
+        if not self._bound:
+            self._pending.append(event)
+            return
+        await self._accept(event)
+
+    # agent.run 返回后绑定 run_id，并按到达顺序补发缓存中属于本 run 的事件
+    async def bind(self, run_id: str) -> None:
+        self._run_ids.add(run_id)
+        # 补发期间新到的事件仍进缓存；清空缓存与置 _bound 之间没有 await，不会乱序
+        while self._pending:
+            await self._accept(self._pending.pop(0))
+        self._bound = True
+
+    # 属于本 run 或已知子 run 的事件才转交；子 agent 启动时登记其 run_id
+    async def _accept(self, event: dict[str, Any]) -> None:
+        if event.get("type") == "subagent.started" and event.get("parent_run_id") in self._run_ids:
+            self._run_ids.add(event.get("run_id", ""))
+        if event.get("run_id") in self._run_ids:
+            await self._deliver(event)
+
+
+# 异步核心：连接 daemon，订阅事件，触发 run，等待本 run 的 run.finished
 async def _run_async(goal: str, config: ClaudeConfig) -> int:
     client = SocketClient(config.host, config.port)
     try:
@@ -74,33 +109,37 @@ async def _run_async(goal: str, config: ClaudeConfig) -> int:
     printer = StdoutPrinter()
     finished = asyncio.Event()
     exit_code = 0
+    run_id = ""
 
-    async def on_event(event: dict[str, Any]) -> None:
+    async def deliver(event: dict[str, Any]) -> None:
         nonlocal exit_code
         await printer.handle(event)
-        if event.get("type") == "run.finished":
+        if event.get("type") == "run.finished" and event.get("run_id") == run_id:
             if event.get("status") != "success":
                 exit_code = 1
             finished.set()
 
-    client.on_event(on_event)
+    events = RunEventFilter(deliver)
+    client.on_event(events.on_event)
     loop_task = asyncio.create_task(client.run_event_loop())
 
     try:
         await client.send_command(
             "event.subscribe",
             {
-                "topics": ["run.*", "step.*", "tool.*", "llm.token", "llm.usage"],
+                "topics": ["run.*", "step.*", "tool.*", "llm.token", "llm.usage", "subagent.*"],
                 "scope": "global",
             },
         )
-        await client.send_command("agent.run", {"goal": goal})
+        result = await client.send_command("agent.run", {"goal": goal})
     except IpcError as e:
         print(f"error: {e}", file=sys.stderr)
         loop_task.cancel()
         await client.close()
         return 1
 
+    run_id = result["run_id"]
+    await events.bind(run_id)
     await finished.wait()
 
     loop_task.cancel()
