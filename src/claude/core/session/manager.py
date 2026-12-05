@@ -162,6 +162,24 @@ class SessionManager:
         self._get_session(sid)
         return self._store.read_messages(sid)
 
+    # 从磁盘把已有 session 装回内存；返回新装入的数量
+    def load_from_store(self) -> int:
+        loaded = 0
+        for session in self._store.list_metas():
+            if session.id in self._sessions:
+                continue
+            # 守护进程重启时 in-flight 的 active run 已不存在，按 mode 回收状态
+            if session.status == "active":
+                session.status = (
+                    "waiting_for_input" if session.mode == "chat" else "closed"
+                )
+                session.updated_at = _now()
+                self._store.write_meta(session)
+            self._sessions[session.id] = session
+            self._locks[session.id] = asyncio.Lock()
+            loaded += 1
+        return loaded
+
     # 从内存索引取 session，不存在时抛 JSON-RPC 结构化错误
     def _get_session(self, sid: str) -> Session:
         session = self._sessions.get(sid)
