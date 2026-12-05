@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from rich.markdown import Markdown
+from rich.markup import escape
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -58,12 +59,12 @@ class LLMStreamBlock(Static):
         self._text = ""
         self._finalized = False
 
-    # 追加一个 token 并刷新显示
+    # 追加一个 token 并刷新显示（转义 markup，避免模型输出里的 [] 被当成样式）
     def append_token(self, token: str) -> None:
         if self._finalized:
             return
         self._text += token
-        self.update(self._text)
+        self.update(escape(self._text))
 
     # 将累积文本渲染为 Markdown，供流式块结束后显示
     def finalize_markdown(self) -> None:
@@ -99,12 +100,12 @@ class ToolCallBlock(Widget):
         yield Static(self._summary(), classes="summary")
         yield Static("", classes="detail")
 
-    # 生成摘要行文本
+    # 生成摘要行文本（params 先 escape，再包进样式标签）
     def _summary(self) -> str:
         if self._tool_name == "note_save" and self._finished and not self._is_error:
             return f"  [green]remembered[/green]  [dim]{self._elapsed_ms}ms[/dim]"
 
-        params_pre = _param_summary(self._tool_name, self._params)
+        params_pre = escape(_param_summary(self._tool_name, self._params))
         line = f"  [dim]tool[/dim] [bold]{self._tool_name}[/bold]"
         if params_pre:
             line += f"  [dim]{params_pre}[/dim]"
@@ -133,8 +134,8 @@ class ToolCallBlock(Widget):
         else:
             detail = self.query_one(".detail", Static)
             detail.update(
-                f"[dim]params[/dim]\n{self._params_full}\n\n"
-                f"[dim]output[/dim]\n{self._output}\n\n"
+                f"[dim]params[/dim]\n{escape(self._params_full)}\n\n"
+                f"[dim]output[/dim]\n{escape(self._output)}\n\n"
                 f"[dim]elapsed:[/dim] {self._elapsed_ms}ms"
             )
             self.add_class("expanded")
