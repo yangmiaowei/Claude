@@ -40,7 +40,7 @@ from claude.core.llm.provider import AnthropicProvider, MissingApiKeyError
 from claude.core.logging_setup import setup_logging
 from claude.core.mcp.server import McpServerManager
 from claude.core.permissions.manager import PermissionManager
-from claude.core.permissions.storage import load_policy_file
+from claude.core.permissions.storage import default_policy_path, load_policy_file
 from claude.core.runner import AgentRunner
 from claude.core.runs import events_file, new_run_id
 from claude.core.session import SessionManager, SessionStore, default_sessions_root
@@ -68,6 +68,24 @@ class CoreApp:
         self._sessions_root: Path | None = None
         self._permission_manager: PermissionManager | None = None
         self._mcp_manager: McpServerManager | None = None
+        # 连接 → 该连接创建/使用过的 session_id，断开时用于 cancel 待审批
+        self._writer_sessions: dict[int, set[str]] = {}
+
+    # 把 session 记到当前连接上，供断线时取消挂起的审批
+    def _bind_session_to_connection(self, session_id: str) -> None:
+        try:
+            writer = get_connection_writer()
+        except LookupError:
+            return
+        self._writer_sessions.setdefault(id(writer), set()).add(session_id)
+
+    # 客户端断开：拒绝该连接相关 session 上仍在等待的审批
+    def _on_client_disconnect(self, writer: asyncio.StreamWriter) -> None:
+        sids = self._writer_sessions.pop(id(writer), set())
+        if self._permission_manager is None:
+            return
+        for sid in sids:
+            self._permission_manager.cancel_session(sid, reason="client_disconnected")
 
     # 处理 core.ping 请求，返回服务版本、运行时长和接收时间
     async def _ping_handler(self, params: dict[str, Any]) -> PongResult:
@@ -99,6 +117,7 @@ class CoreApp:
         assert self._sessions is not None
         cmd = AgentRunCommand.model_validate(params)
         session = await self._sessions.create(mode="one_shot", title=cmd.goal[:40])
+        self._bind_session_to_connection(session.id)
         run_id = new_run_id()
         run_task = asyncio.create_task(
             self._sessions.send_message(session.id, cmd.goal, run_id=run_id)
@@ -112,12 +131,14 @@ class CoreApp:
         assert self._sessions is not None
         cmd = SessionCreateCommand.model_validate(params)
         session = await self._sessions.create(mode=cmd.mode, title=cmd.title)
+        self._bind_session_to_connection(session.id)
         return SessionCreateResult(session_id=session.id, status=session.status)
 
     # 向 session 发送一条用户消息并同步等待对应 run 完成
     async def _session_send_handler(self, params: dict[str, Any]) -> SessionSendMessageResult:
         assert self._sessions is not None
         cmd = SessionSendMessageCommand.model_validate(params)
+        self._bind_session_to_connection(cmd.session_id)
         run_id = await self._sessions.send_message(cmd.session_id, cmd.content)
         return SessionSendMessageResult(run_id=run_id)
 
@@ -152,6 +173,10 @@ class CoreApp:
     async def _session_close_handler(self, params: dict[str, Any]) -> SessionCloseResult:
         assert self._sessions is not None
         cmd = SessionCloseCommand.model_validate(params)
+        if self._permission_manager is not None:
+            self._permission_manager.cancel_session(
+                cmd.session_id, reason="session_closed"
+            )
         await self._sessions.close(cmd.session_id)
         return SessionCloseResult(status="closed")
 
@@ -219,13 +244,14 @@ class CoreApp:
             await self._trace.start()
             self._bus.subscribe(self._trace_event_handler)
 
-        policy_file = Path("~/.claude/policy.toml").expanduser()
+        policy_file = default_policy_path()
         self._permission_manager = PermissionManager(
             policy_file=policy_file,
             timeout_s=self._config.permission.timeout_s,
         )
         logger.info(
-            "permission manager: timeout_s=%.1f  persistent=%d entries",
+            "permission manager: file=%s timeout_s=%.1f persistent=%d entries",
+            policy_file,
             self._config.permission.timeout_s,
             len(load_policy_file(policy_file)),
         )
@@ -269,6 +295,7 @@ class CoreApp:
             self._config.port,
             self._broadcaster,
             trace=self._trace,
+            on_disconnect=self._on_client_disconnect,
         )
         server.register("core.ping", self._ping_handler)
         server.register("agent.run", self._agent_run_handler)

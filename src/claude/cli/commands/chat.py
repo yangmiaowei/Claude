@@ -59,6 +59,57 @@ async def _readline(prompt: str) -> str:
     return await loop.run_in_executor(None, input, prompt)
 
 
+# 发送消息并在等待期间处理权限审批，避免 await RPC 与审批输入死锁
+async def _send_message_with_permissions(
+    client: SocketClient,
+    printer: ChatPrinter,
+    session_id: str,
+    content: str,
+) -> dict[str, Any]:
+    send_task = asyncio.create_task(
+        client.send_command(
+            "session.send_message",
+            {"session_id": session_id, "content": content},
+        )
+    )
+    try:
+        while not send_task.done():
+            if printer.pending_permission_id is not None:
+                try:
+                    line = await _readline("[y/a/n/d] ")
+                except (EOFError, KeyboardInterrupt):
+                    send_task.cancel()
+                    try:
+                        await send_task
+                    except asyncio.CancelledError:
+                        pass
+                    raise
+                decision = _DECISION_MAP.get(line.strip().lower())
+                if decision is None:
+                    print(
+                        "  enter y (allow once), a (always allow), "
+                        "n (deny once), d (always deny)"
+                    )
+                    continue
+                tool_use_id = printer.pending_permission_id
+                printer.pending_permission_id = None
+                await client.send_command(
+                    "permission.respond",
+                    {"tool_use_id": tool_use_id, "decision": decision},
+                )
+                continue
+            await asyncio.wait({send_task}, timeout=0.1)
+        return await send_task
+    except BaseException:
+        if not send_task.done():
+            send_task.cancel()
+            try:
+                await send_task
+            except asyncio.CancelledError:
+                pass
+        raise
+
+
 # 异步核心：创建 chat session，循环读取用户输入并发送到 daemon；权限请求时优先处理审批
 async def _chat_async(config: ClaudeConfig) -> int:
     client = SocketClient(config.host, config.port)
@@ -93,12 +144,14 @@ async def _chat_async(config: ClaudeConfig) -> int:
             if not content:
                 continue
 
-            # 有待审批的权限请求时，将用户输入解释为决策而非聊天消息
+            # 理论上 send 等待期间已处理审批；若仍残留则先消化再发新消息
             if printer.pending_permission_id:
                 decision = _DECISION_MAP.get(content.lower())
                 if decision is None:
-                    print("  enter y (allow once), a (always allow), "
-                          "n (deny once), d (always deny)")
+                    print(
+                        "  enter y (allow once), a (always allow), "
+                        "n (deny once), d (always deny)"
+                    )
                     continue
                 tool_use_id = printer.pending_permission_id
                 printer.pending_permission_id = None
@@ -108,10 +161,7 @@ async def _chat_async(config: ClaudeConfig) -> int:
                 )
                 continue
 
-            await client.send_command(
-                "session.send_message",
-                {"session_id": session_id, "content": content},
-            )
+            await _send_message_with_permissions(client, printer, session_id, content)
 
         await client.send_command("session.close", {"session_id": session_id})
     except IpcError as e:
