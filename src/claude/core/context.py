@@ -20,6 +20,10 @@ class ExecutionContext:
     result: str = ""
     # skill 或 subagent 角色可覆盖默认 system prompt
     system_prompt_override: str | None = None
+    # 持久化切片起点：append 只写 messages[persist_base:]；compact 后会重置
+    persist_base: int = 0
+    # 本轮 run 内是否发生过自动压缩（结束时需先 write_compacted 再 append）
+    compacted_during_run: bool = False
 
     # 初始化消息历史，优先使用 session 完整回放内容
     def __post_init__(self) -> None:
@@ -27,7 +31,7 @@ class ExecutionContext:
             self.messages = [dict(m) for m in self.prefill_messages]
         elif not self.messages:
             self.messages.append({"role": "user", "content": self.goal})
-    
+        self.persist_base = len(self.messages)    
     # 返回当前 run 的 system prompt；有 override 时跳过 base，直接注入记忆层
     def system_prompt(self, base: str) -> str:
         parts = [self.system_prompt_override if self.system_prompt_override else base]

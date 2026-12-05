@@ -10,12 +10,20 @@ from typing import Any
 from claude.core.config import ClaudeConfig
 from claude.core.transport.socket_client import IpcError, SocketClient
 
+_DECISION_MAP: dict[str, str] = {
+    "y": "allow_once",
+    "a": "always_allow",
+    "n": "deny_once",
+    "d": "always_deny",
+}
+
 
 class StdoutPrinter:
     # 接收 dict 格式的事件并将运行进度格式化打印到终端
     def __init__(self) -> None:
         self._inline = False  # True while LLM tokens are mid-line
         self._run_start: float = 0.0
+        self.pending_permission_id: str | None = None
 
     # 若当前行有未换行的 token，补一个换行符
     def _ensure_newline(self) -> None:
@@ -53,12 +61,22 @@ class StdoutPrinter:
                 file=sys.stderr,
             )
 
+        elif t == "permission.requested":
+            self._ensure_newline()
+            tool_name = str(event.get("tool_name", ""))
+            param_preview = str(event.get("param_preview", ""))
+            tool_use_id = str(event.get("tool_use_id", ""))
+            print(f"[permission] {tool_name}  {param_preview}")
+            print("  y=allow once  a=always allow  n=deny once  d=always deny")
+            self.pending_permission_id = tool_use_id
+
         elif t == "step.finished":
             self._ensure_newline()
             print(f"[step {event.get('step')}] done")
 
         elif t == "run.finished":
             self._ensure_newline()
+            self.pending_permission_id = None
             elapsed = time.monotonic() - self._run_start
             print(f"[run] {event.get('status', '')}  {event.get('steps')} steps  {elapsed:.1f}s")
 
@@ -97,6 +115,51 @@ class RunEventFilter:
             await self._deliver(event)
 
 
+# 在线程池中读取 stdin，避免阻塞 socket event loop
+async def _readline(prompt: str) -> str:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, input, prompt)
+
+
+# 等待本 run 结束；期间若出现权限审批则读 [y/a/n/d] 并响应
+async def _wait_finished_with_permissions(
+    client: SocketClient,
+    printer: StdoutPrinter,
+    finished: asyncio.Event,
+) -> None:
+    wait_task = asyncio.create_task(finished.wait())
+    try:
+        while not wait_task.done():
+            if printer.pending_permission_id is not None:
+                try:
+                    line = await _readline("[y/a/n/d] ")
+                except (EOFError, KeyboardInterrupt):
+                    raise
+                decision = _DECISION_MAP.get(line.strip().lower())
+                if decision is None:
+                    print(
+                        "  enter y (allow once), a (always allow), "
+                        "n (deny once), d (always deny)"
+                    )
+                    continue
+                tool_use_id = printer.pending_permission_id
+                printer.pending_permission_id = None
+                await client.send_command(
+                    "permission.respond",
+                    {"tool_use_id": tool_use_id, "decision": decision},
+                )
+                continue
+            await asyncio.wait({wait_task}, timeout=0.1)
+        await wait_task
+    finally:
+        if not wait_task.done():
+            wait_task.cancel()
+            try:
+                await wait_task
+            except asyncio.CancelledError:
+                pass
+
+
 # 异步核心：连接 daemon，订阅事件，触发 run，等待本 run 的 run.finished
 async def _run_async(goal: str, config: ClaudeConfig) -> int:
     client = SocketClient(config.host, config.port)
@@ -127,7 +190,15 @@ async def _run_async(goal: str, config: ClaudeConfig) -> int:
         await client.send_command(
             "event.subscribe",
             {
-                "topics": ["run.*", "step.*", "tool.*", "llm.token", "llm.usage", "subagent.*"],
+                "topics": [
+                    "run.*",
+                    "step.*",
+                    "tool.*",
+                    "llm.token",
+                    "llm.usage",
+                    "subagent.*",
+                    "permission.*",
+                ],
                 "scope": "global",
             },
         )
@@ -140,7 +211,12 @@ async def _run_async(goal: str, config: ClaudeConfig) -> int:
 
     run_id = result["run_id"]
     await events.bind(run_id)
-    await finished.wait()
+    try:
+        await _wait_finished_with_permissions(client, printer, finished)
+    except (EOFError, KeyboardInterrupt):
+        loop_task.cancel()
+        await client.close()
+        raise
 
     loop_task.cancel()
     try:

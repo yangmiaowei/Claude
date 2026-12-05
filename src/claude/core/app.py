@@ -44,6 +44,7 @@ from claude.core.permissions.storage import default_policy_path, load_policy_fil
 from claude.core.runner import AgentRunner
 from claude.core.runs import events_file, new_run_id
 from claude.core.session import SessionManager, SessionStore, default_sessions_root
+from claude.core.subagent.registry import BackgroundTaskRegistry
 from claude.core.trace.record import TraceRecord
 from claude.core.trace.writer import TraceWriter
 from claude.core.transport.ipc_broadcaster import IpcEventBroadcaster
@@ -68,6 +69,8 @@ class CoreApp:
         self._sessions_root: Path | None = None
         self._permission_manager: PermissionManager | None = None
         self._mcp_manager: McpServerManager | None = None
+        # 跨 session 消息共享的后台 subagent 注册表（避免每条消息新建 runner 丢 run_id）
+        self._task_registry = BackgroundTaskRegistry()
         # 连接 → 该连接创建/使用过的 session_id，断开时用于 cancel 待审批
         self._writer_sessions: dict[int, set[str]] = {}
 
@@ -283,6 +286,7 @@ class CoreApp:
                 trace=self._trace,
                 permission_manager=self._permission_manager,
                 mcp_manager=self._mcp_manager,
+                task_registry=self._task_registry,
             ),
             bus=self._bus,
             provider=compact_provider,
@@ -327,6 +331,7 @@ class CoreApp:
             run_task.cancel()
         if self._running_runs:
             await asyncio.gather(*self._running_runs, return_exceptions=True)
+        await self._task_registry.cancel_all()
         if self._mcp_manager is not None:
             await self._mcp_manager.stop_all()
         await server.stop()

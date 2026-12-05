@@ -84,6 +84,9 @@ class Compactor:
             {"role": "user", "content": result.summary_text},
             {"role": "assistant", "content": "Understood, I'll continue from this summary."},
         ]
+        # 压缩后旧历史已不在内存；重置切片起点，避免 run 结束用旧 prefill_len 切丢新消息
+        context.persist_base = len(context.messages)
+        context.compacted_during_run = True
         self._write_summary(result.summary_text)
         await self._bus.publish(
             ContextCompactedEvent(

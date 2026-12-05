@@ -70,6 +70,7 @@ class AgentRunner:
         trace: TraceWriter | None = None,
         permission_manager: PermissionManager | None = None,
         mcp_manager: McpServerManager | None = None,
+        task_registry: BackgroundTaskRegistry | None = None,
     ) -> None:
         self._config = config
         self._bus = bus
@@ -79,8 +80,8 @@ class AgentRunner:
         self._trace = trace
         self._permission_manager = permission_manager
         self._mcp_manager = mcp_manager
-        # 跨 run 共享的后台 subagent 任务注册表
-        self._task_registry = BackgroundTaskRegistry()
+        # 由 CoreApp 注入时可跨 session 消息共享；未注入时本 runner 自建一份
+        self._task_registry = task_registry if task_registry is not None else BackgroundTaskRegistry()
 
     # 构建工具注册表，注入 TaskManager（任务工具共享同一实例）；可选注入 SpawnAgentTool
     def _build_registry(
@@ -186,8 +187,6 @@ class AgentRunner:
             project_context=project_ctx,
             system_prompt_override=system_prompt_override,
         )
-        prefill_len = len(history)  # 本轮 run 开始时历史 messages 的长度
-
         async with EventWriter(run_path / "events.jsonl", run_id=run_id) as writer:
             writer.subscribe(bus)
             await bus.publish(RunStartedEvent(run_id=run_id, goal=goal, ts=_now()))
@@ -260,7 +259,14 @@ class AgentRunner:
             )
         
         if session is not None and store is not None:
-            store.append_messages(session.id, context.messages[prefill_len:], run_id=run_id)
+            # 自动 compact 后磁盘仍是旧 thread：先覆盖成摘要对，再追加压缩后的新步骤
+            if context.compacted_during_run:
+                store.write_compacted(
+                    session.id, context.messages[: context.persist_base]
+                )
+            store.append_messages(
+                session.id, context.messages[context.persist_base :], run_id=run_id
+            )
 
         if cancelled:
             raise asyncio.CancelledError()

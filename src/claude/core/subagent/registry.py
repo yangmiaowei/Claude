@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from claude.core.context import ExecutionContext
+
+logger = logging.getLogger(__name__)
 
 
 # 管理后台 subagent 任务的生命周期：注册、查询、批量取消
@@ -26,3 +29,13 @@ class BackgroundTaskRegistry:
     # 返回所有已注册的 (task, context) 对，用于 daemon 退出时批量清理
     def all(self) -> list[tuple[asyncio.Task[None], ExecutionContext]]:
         return list(self._tasks.values())
+
+    # 取消所有未完成的后台任务并等待结束（daemon 关机用）
+    async def cancel_all(self) -> None:
+        pending = [t for t, _ in self._tasks.values() if not t.done()]
+        if not pending:
+            return
+        logger.info("cancelling %d background subagent task(s)", len(pending))
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
