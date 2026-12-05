@@ -19,6 +19,11 @@ _RESET = "\033[0m"
 _BOLD = "\033[1m"
 
 
+# 取 run_id 末尾随机后缀（格式 YYYYMMDD-HHMMSS-xxxxxx，前 8 位是日期）
+def _short_run_id(run_id: str) -> str:
+    return run_id.rsplit("-", 1)[-1]
+
+
 # claude trace 子命令：从 daemon.jsonl 读取并展示 trace 记录
 def cmd_trace(
     run_id: str | None,
@@ -100,7 +105,7 @@ def _print_record(record: TraceRecord) -> None:
 
     parts: list[str] = []
     if record.run_id:
-        parts.append(f"run={record.run_id[:8]}")
+        parts.append(f"run={_short_run_id(record.run_id)}")
     if record.step is not None:
         parts.append(f"step={record.step}")
     parts.append(_summarize(record))
@@ -122,7 +127,7 @@ def _summarize(record: TraceRecord) -> str:
     if kind == "response":
         result = data.get("result", {})
         if isinstance(result, dict) and "run_id" in result:
-            return f"run_id={result['run_id'][:8]}"
+            return f"run_id={_short_run_id(str(result['run_id']))}"
         return str(result)[:60]
 
     if kind == "error":

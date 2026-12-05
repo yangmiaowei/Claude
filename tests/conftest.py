@@ -25,6 +25,8 @@ async def running_daemon(free_port: int) -> AsyncGenerator[subprocess.Popen[byte
     env["CLAUDE_PORT"] = str(free_port)
     env["CLAUDE_LOG_FILE"] = ""
     env["CLAUDE_LOG_LEVEL"] = "WARNING"
+    # 集成测试不要往用户真实的 ~/.claude/traces/daemon.jsonl 写
+    env["CLAUDE_TRACE_ENABLED"] = "0"
 
     proc = subprocess.Popen([sys.executable, "-m", "claude.core"], env=env)
 
