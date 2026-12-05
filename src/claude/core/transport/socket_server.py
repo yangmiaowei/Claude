@@ -154,21 +154,14 @@ class SocketServer:
             await self._send(writer, make_error(None, INVALID_REQUEST, "Invalid Request", str(e)))
             return
 
-        if self._trace is not None:
-            client_id = str(writer.get_extra_info("peername", "<unknown>"))
-            self._trace.emit(
-                TraceRecord(
-                    ts=_now(),
-                    direction="CLIENT→CORE",
-                    layer="ipc",
-                    kind="command",
-                    client_id=client_id,
-                    data={"method": req.method, "id": req.id, "params": req.params},
-                )
-            )
+        # 命令记录延后到 handler 返回后再写，以便填上 result 里的 run_id；
+        # 失败路径同样先记 command，再记 error，按 run_id 过滤时不会丢 IPC 段
+        cmd_ts = _now()
+        client_id = str(writer.get_extra_info("peername", "<unknown>"))
 
         handler = self._handlers.get(req.method)
         if handler is None:
+            self._emit_ipc_command(cmd_ts, client_id, req, run_id=None)
             await self._send(
                 writer,
                 make_error(req.id, METHOD_NOT_FOUND, f"Method not found: {req.method}"),
@@ -179,9 +172,11 @@ class SocketServer:
         try:
             result = await handler(req.params)
         except HandlerError as e:
+            self._emit_ipc_command(cmd_ts, client_id, req, run_id=None)
             await self._send(writer, make_error(req.id, e.code, str(e), e.data))
             return
         except ValidationError as e:
+            self._emit_ipc_command(cmd_ts, client_id, req, run_id=None)
             await self._send(
                 writer,
                 make_error(req.id, INVALID_PARAMS, "Invalid params", str(e)),
@@ -189,17 +184,53 @@ class SocketServer:
             return
         except Exception as e:
             logger.exception("handler %s raised: %s", req.method, e)
+            self._emit_ipc_command(cmd_ts, client_id, req, run_id=None)
             await self._send(writer, make_error(req.id, INTERNAL_ERROR, "Internal error"))
             return
 
         result_data: Any = result.model_dump() if isinstance(result, BaseModel) else result
+        run_id = result_data.get("run_id") if isinstance(result_data, dict) else None
+        if not isinstance(run_id, str):
+            run_id = None
+        self._emit_ipc_command(cmd_ts, client_id, req, run_id=run_id)
         try:
-            await self._send(writer, JsonRpcSuccess(id=req.id, result=result_data))
+            await self._send(
+                writer, JsonRpcSuccess(id=req.id, result=result_data), run_id=run_id
+            )
         except (ConnectionResetError, BrokenPipeError, OSError):
             logger.debug("client disconnected before response for %s", req.method)
 
+    # 写入一条 IPC command 埋点（run_id 可空）
+    def _emit_ipc_command(
+        self,
+        ts: str,
+        client_id: str,
+        req: JsonRpcRequest,
+        *,
+        run_id: str | None,
+    ) -> None:
+        if self._trace is None:
+            return
+        self._trace.emit(
+            TraceRecord(
+                ts=ts,
+                direction="CLIENT→CORE",
+                layer="ipc",
+                kind="command",
+                run_id=run_id,
+                client_id=client_id,
+                data={"method": req.method, "id": req.id, "params": req.params},
+            )
+        )
+
     # 将 pydantic 消息序列化为 JSON 行并写入流，随后刷新缓冲区
-    async def _send(self, writer: asyncio.StreamWriter, msg: BaseModel) -> None:
+    async def _send(
+        self,
+        writer: asyncio.StreamWriter,
+        msg: BaseModel,
+        *,
+        run_id: str | None = None,
+    ) -> None:
         writer.write(msg.model_dump_json().encode() + b"\n")
         await writer.drain()
         if self._trace is not None:
@@ -211,6 +242,7 @@ class SocketServer:
                     direction="CORE→CLIENT",
                     layer="ipc",
                     kind=kind,
+                    run_id=run_id,
                     client_id=client_id,
                     data=msg.model_dump(),
                 )
